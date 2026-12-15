@@ -5,6 +5,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
 from rich.text import Text
+from rich.markup import escape
 
 
 class DiffVisualizer:
@@ -41,23 +42,38 @@ class DiffVisualizer:
 
             # 标记原文中的敏感词
             for change in changes:
-                keyword = change['keyword']
-                # 在原文中查找并高亮
-                start = original.find(keyword)
-                if start != -1:
-                    original_text.stylize("bold red on yellow", start, start + len(keyword))
+                keyword = change.get('keyword', '')
+                start = change.get('start')
+                end = change.get('end')
+                if not isinstance(start, int) or not isinstance(end, int):
+                    # Fallback for callers that did not supply spans.
+                    start = original.find(keyword)
+                    if start == -1:
+                        continue
+                    end = start + len(keyword)
+                original_text.stylize(
+                    "bold red on yellow", start, min(end, len(original))
+                )
 
             # 标记替换后的词
             for change in changes:
-                replacement = change['replacement']
-                # 在清洗后文本中查找并高亮
-                start = scrubbed.find(replacement)
-                if start != -1:
-                    scrubbed_text.stylize("bold green on yellow", start, start + len(replacement))
+                replacement = change.get('replacement', '')
+                start = change.get('replacement_start')
+                end = change.get('replacement_end')
+                if not isinstance(start, int) or not isinstance(end, int):
+                    # Fallback for callers that did not supply replacement spans.
+                    start = scrubbed.find(replacement)
+                    if start == -1:
+                        continue
+                    end = start + len(replacement)
+                scrubbed_text.stylize(
+                    "bold green on yellow", start, min(end, len(scrubbed))
+                )
 
             table.add_row(original_text, scrubbed_text)
         else:
-            table.add_row(original, scrubbed)
+            # Rich parses markup in string cells; escape user-controlled text.
+            table.add_row(escape(original), escape(scrubbed))
 
         self.console.print(table)
 
@@ -65,11 +81,20 @@ class DiffVisualizer:
         if changes:
             self.console.print("\n[bold cyan]Debug Information:[/bold cyan]")
             for i, change in enumerate(changes, 1):
-                self.console.print(f"\n  {i}. [red]'{change['keyword']}'[/red] → [green]'{change['replacement']}'[/green]")
+                self.console.print(
+                    f"\n  {i}. [red]'{escape(change.get('keyword', ''))}'[/red] → "
+                    f"[green]'{escape(change.get('replacement', ''))}'[/green]"
+                )
                 if change.get('category'):
-                    self.console.print(f"     Category: [yellow][{change['category']}][/yellow]")
+                    self.console.print(
+                        "     Category: [yellow]"
+                        + escape(f"[{change['category']}]")
+                        + "[/yellow]"
+                    )
                 if change.get('reason'):
-                    self.console.print(f"     Reason: {change['reason']}")
+                    self.console.print(
+                        f"     Reason: {escape(str(change['reason']))}"
+                    )
 
     def show_simple(self, text: str) -> None:
         """简单显示清洗后的文本
@@ -77,4 +102,4 @@ class DiffVisualizer:
         Args:
             text: 要显示的文本
         """
-        self.console.print(text)
+        self.console.print(text, markup=False)

@@ -27,6 +27,10 @@ class TextScrubber:
                        默认加载所有类别
         """
         self.processor = KeywordProcessor(case_sensitive=False)
+        # FlashText's extract_keywords() returns the *replacement* rather than
+        # the matched keyword, so tracking uses a second processor that maps
+        # every keyword to itself. This keeps original words and metadata intact.
+        self.tracker = KeywordProcessor(case_sensitive=False)
         self.metadata: Dict[str, Dict[str, Any]] = {}
 
         # 默认加载所有类别
@@ -63,6 +67,7 @@ class TextScrubber:
             if isinstance(value, str):
                 # 简单格式: {"keyword": "replacement"}
                 self.processor.add_keyword(keyword, value)
+                self.tracker.add_keyword(keyword)
                 self.metadata[keyword] = {
                     'replacement': value,
                     'reason': None,
@@ -72,6 +77,7 @@ class TextScrubber:
                 # 富格式: {"keyword": {"replacement": "...", "reason": "...", "category": "..."}}
                 replacement = value['replacement']
                 self.processor.add_keyword(keyword, replacement)
+                self.tracker.add_keyword(keyword)
                 self.metadata[keyword] = {
                     'replacement': replacement,
                     'reason': value.get('reason'),
@@ -111,18 +117,25 @@ class TextScrubber:
 
         # 追踪变更
         changes = []
-        keywords_found = self.processor.extract_keywords(text, span_info=True)
+        keywords_found = self.tracker.extract_keywords(text, span_info=True)
 
+        offset_delta = 0
         for keyword, start, end in keywords_found:
             meta = self.metadata.get(keyword, {})
+            replacement = meta.get('replacement', '')
+            replacement_start = start - offset_delta
+            replacement_end = replacement_start + len(replacement)
             changes.append({
                 'keyword': keyword,
-                'replacement': meta.get('replacement', ''),
+                'replacement': replacement,
                 'reason': meta.get('reason'),
                 'category': meta.get('category'),
                 'start': start,
-                'end': end
+                'end': end,
+                'replacement_start': replacement_start,
+                'replacement_end': replacement_end
             })
+            offset_delta += len(keyword) - len(replacement)
 
         scrubbed_text = self.processor.replace_keywords(text)
         return scrubbed_text, changes
